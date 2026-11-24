@@ -5,10 +5,9 @@ import { join } from 'path'
 /**
  * Dedicated mobile certification for the Report Listing dialog (customer-
  * journey D-certification phase). Covers layout/reachability/focus at a
- * representative narrow viewport (390px) -- independent of whether the
- * submit RPC itself succeeds (that depends on the listing_reports
- * migration being deployed, a separate, already-documented concern) --
- * this spec only certifies the UI surface.
+ * representative narrow viewport (390px), plus (now that the
+ * listing_reports migration is live) a full end-to-end submission at
+ * that same width.
  */
 const credentialsPath = join(__dirname, '../../.qa-credentials.local.json')
 const hasCredentials = existsSync(credentialsPath)
@@ -105,5 +104,54 @@ test.describe('report listing dialog -- mobile (390px)', () => {
       clientWidth: document.documentElement.clientWidth,
     }))
     expect(afterOverflow.scrollWidth, 'no new overflow should remain after closing the dialog').toBeLessThanOrEqual(afterOverflow.clientWidth + 2)
+  })
+
+  test('completes a full live submission at 390px, with the success acknowledgement visible on-screen', async ({ page }) => {
+    test.setTimeout(60000)
+    const creds = JSON.parse(readFileSync(credentialsPath, 'utf-8'))
+    const renter = creds.accounts.renterA
+
+    await page.goto('/login')
+    await page.getByLabel(/email/i).fill(renter.email)
+    await page.getByLabel('Password', { exact: true }).fill(renter.password)
+    await page.getByRole('button', { name: /log in|sign in/i }).click()
+    await expect(page).not.toHaveURL(/\/login/, { timeout: 45000 })
+    const essentialOnly = page.getByRole('button', { name: 'Essential only' })
+    if ((await essentialOnly.count()) > 0) await essentialOnly.click()
+
+    await page.goto('/listings')
+    await page.waitForLoadState('networkidle')
+    const firstCard = page.locator('a[href^="/listings/"]').first()
+    if ((await firstCard.count()) === 0) {
+      test.skip(true, 'no listing available to test against')
+      return
+    }
+    const href = await firstCard.getAttribute('href')
+    await page.goto(href!)
+    await page.waitForLoadState('networkidle')
+
+    const trigger = page.getByRole('button', { name: 'Report' }).first()
+    await trigger.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+
+    await page.getByLabel('Reason').selectOption('other')
+    await page.getByLabel(/additional details/i).fill('Full live mobile submission -- certification run, safe to dismiss.')
+
+    const submitButton = page.getByRole('button', { name: 'Submit report' })
+    await submitButton.scrollIntoViewIfNeeded()
+    await submitButton.click()
+
+    const successMessage = page.getByText(/your report has been submitted/i)
+    await expect(successMessage).toBeVisible()
+    const successBox = await successMessage.boundingBox()
+    expect(successBox, 'success message must have a real on-screen position').not.toBeNull()
+    expect(successBox!.x + successBox!.width, 'success message must not render past the 390px viewport').toBeLessThanOrEqual(390 + 2)
+
+    const { scrollWidth, clientWidth } = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }))
+    expect(scrollWidth, 'no new overflow after a real submission').toBeLessThanOrEqual(clientWidth + 2)
   })
 })
